@@ -1,0 +1,442 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+\emergencystretch=2em
+\sloppy
+
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+
+\title{Comparative Evaluation of Classical Supervised Learners on MNIST and California Housing}
+\author{Muhammed Emin Kılıçaslan \\ 320201109 \\ CENG463 \\ Aytuğ Onan}
+\date{8.12.2026}
+
+\begin{document}
+\maketitle
+
+
+\begin{abstract}
+On MNIST, random forest and $k$-nearest neighbours were the two strongest classifiers on held-out data. On the test set, the frozen random forest reached macro-F1 0.9705, and a tuned KNN ($k=3$, distance-weighted) reached 0.9715. On California housing, the random forest regressor reached test $R^2$ 0.8252 and MAE \$30,827, compared with $R^2$ 0.6509 and MAE \$49,219 for linear regression. ON MNIST Dataset Random Forest Classifier performed the best in final frozen rankings.
+\end{abstract}
+
+\newpage
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introduction, Research Questions, and Datasets}
+\label{sec:intro}
+
+This report compares classical supervised learners on two tasks: ten-class digit classification on MNIST, and regression of median house value on the California housing data. The report keeps visible each step that could leak information, and it states where the notebook's own tuning results disagree with its final choices.
+
+\subsection{Research questions}
+
+
+\begin{description}[leftmargin=2.2em,style=nextline]
+\item[Q1.] Demonstrate that a trustworthy machine-learning result begins with a correct data
+pipeline and evaluation protocol.
+\item[Q2.] Compare fundamental classifiers and understand how representation, assumptions, and decision thresholds influence outcomes.
+\item[Q3.] Explain how model complexity and regularization affect the prediction of continuous outcomes.
+\item[Q4.] Analyze tree induction, ensemble diversity, and the trade-off between interpretability and predictive power.
+\item[Q5.] Make a defensible final model choice based on more than a single headline metric.
+\end{description}
+
+\subsection{Datasets}
+
+MNIST contains 60,000 training images and 10,000 test images. Each image is a $28\times 28$ grayscale digit with a label from 0 to 9 (Figure~\ref{fig:samples}). Training-class counts run from about 5,400 (digit 5) to about 6,700 (digit 1) (Figure~\ref{fig:classdist}).
+
+The California housing file \code{housing.csv} has 20,640 rows. The target is \code{median_house_value}. The features are eight numeric columns and one categorical column, \code{ocean_proximity}.
+
+% =====================================================================
+\section{Data Audit, Preprocessing, and Leakage Controls}
+\label{sec:audit}
+
+\subsection{Audit}
+
+Cell 3 checks the array shapes, and Figure~\ref{fig:samples} shows sample training digits. Cell 5 plots the training-class counts (Figure~\ref{fig:classdist}). Cell 6 counts missing values with \code{np.isnan}, and it reports zero for all four MNIST arrays. If the arrays are integer-typed, as raw pixel arrays are, this test cannot report a missing value, so the zeros do not show that the data are complete.
+
+In the housing file, \code{total_bedrooms} has 207 missing values out of 20,640 rows. Those rows are dropped, which leaves 20,433 rows. The notebook does not print this count, but it follows from the two numbers above.
+
+Cell 11 computes \code{X_train[:,0,0] + y_train * 25} and stores it as \code{leaked_train_data}. No model uses it. It aimed to create a leaked training dataset that can cause the model to heavily bias.
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{figures/fig_samples.png}
+\caption{Sample training digits with their labels (cell 3).}
+\label{fig:samples}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.45\linewidth]{figures/fig_classdist.png}
+\caption{Training-set class counts for MNIST (cell 5).}
+\label{fig:classdist}
+\end{figure}
+
+\subsection{Preprocessing and leakage controls}
+
+Housing rows are split before any fitting. The split holds out 20\% of rows, stratified on ten quantile bins of the target (cell 31). The min--max scaler and the one-hot encoder (\code{handle_unknown="ignore"}) are fitted on the training split only, and the test split is only transformed. The column transformer drops all columns it does not list. Since logistic regression and similar models require a 1D input all MNIST rows are flattened from 28x28 images to create 784x1 pixel arrays.
+
+% =====================================================================
+\section{Methods and Experimental Design (Questions 1--5)}
+\label{sec:methods}
+
+The notebook fits nine classifiers on MNIST: a majority-class baseline, Gaussian naive Bayes, multinomial naive Bayes, logistic regression, $k$-nearest neighbours (KNN), a decision tree, random forest, AdaBoost, and gradient boosting. For the housing data it fits five regressors: a mean baseline, linear regression, ridge, lasso, and random forest.
+
+Table~\ref{tab:stages} lists the stages in the order the notebook runs them, and it marks which stages use the test set.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Experimental stages, in the order the notebook runs them.}
+\label{tab:stages}
+\begin{tabularx}{\linewidth}{Y Y Y l c}
+\toprule
+Stage & Data & Procedure & Cells & Test set? \\
+\midrule
+Model comparison & MNIST training & Stratified 10-fold CV, seed 42 & 9, 15--19 & No \\
+Grid tuning & MNIST training & \code{GridSearchCV} & 20--22, 43--45 & No \\
+Exploration & MNIST test & Fit and score & 23--25, 42 & Yes \\
+Housing & Training and test & Split, scaling, CV, grids, default fits & 31--35 & Yes \\
+Training-fold scores & MNIST training & 5-fold \code{cross_validate} & 46--47 & No \\
+Representation variants & MNIST & Train and test on each variant & 49--52 & Yes \\
+Out-of-fold comparison & MNIST training & 10-fold OOF, paired bootstrap & 53 & No \\
+Selection rule & Typed scores & Weighted criteria, sensitivity & 54 & No \\
+Frozen test & MNIST test & Fit and score & 55 & Yes \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% =====================================================================
+\section{Validation Scheme, Tuning Grids, Random Seeds, and Computing Environment}
+\label{sec:validation}
+
+\subsection{Validation scheme}
+
+Model comparison on MNIST uses a stratified 10-fold split built by hand (cell 9). Each class is shuffled and split into ten chunks, and the chunks are combined, with seed 42. Tuning uses \code{GridSearchCV} with five folds for the grids in cells 20--22 and 35. The final pairwise comparison uses out-of-fold predictions from ten stratified folds, and a paired bootstrap with 2000 resamples gives the interval (cell 53). The housing data has one 80/20 split, and its cross-validation runs on the training split only (cell 34).
+
+\subsection{Tuning grids and test settings}
+
+Table~\ref{tab:settings} compares each model's cross-validated grid winner with the setting used on the test set. Most test models do not use their grid winner. Table~\ref{tab:test} reports two KNN settings, and the test results depend on which one is used. The multinomial naive Bayes test model uses $\alpha=0.001$, which is outside its grid. Ridge and lasso were tuned, but their test models use the default $\alpha=1$.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Grid winners (cross-validated score in brackets) and the settings used on the test set.}
+\label{tab:settings}
+\begin{tabularx}{\linewidth}{Y Y Y c}
+\toprule
+Model & Grid winner (CV) & Setting used on test & Same? \\
+\midrule
+Logistic regression & $C=0.1$, no class weight (0.9212) & $C=1$ (default); \code{max_iter=1500} in cell 55 & No \\
+Multinomial NB & $\alpha=0.01$, \code{fit_prior=False} (0.8236) & $\alpha=0.001$, outside the grid (cell 24) & No \\
+KNN & $k=3$, distance weights (0.9711) & $k=5$, uniform (cells 42, 55); $k=3$, distance (cell 25) & Partly \\
+Decision tree & \code{max_depth=20}, leaf 1, split 2 & Defaults, unlimited depth (cells 36, 42) & No \\
+Random forest (classifier) & 100 trees, \code{max_features="sqrt"}, unlimited depth & 100 trees (cell 42); 200 trees (cell 55) & Partly \\
+AdaBoost & 100 estimators, learning rate 1 & 50 estimators (default), learning rate 1 (cell 39) & No \\
+Gradient boosting & 100 estimators, learning rate 0.1, depth 3 & 50 estimators, subsample 0.8, depth 3 (cells 38, 55) & No \\
+Ridge & $\alpha=0.01$, top-ranked (cell 35) & $\alpha=1$ (default), cell 32 & No \\
+Lasso & $\alpha=10$, top-ranked (cell 35) & $\alpha=1$ (default), cell 32 & No \\
+Random forest (regressor) & Best settings not printed & Defaults (cell 32); tuned model not tested & --- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Random seeds}
+
+Every estimator with a random component is constructed with \code{random_state=42} (\code{RANDOM_SEED}). The KNN and naive Bayes models are deterministic, and logistic regression with its default solver is deterministic as well.
+
+\subsection{Computing environment}
+
+numpy 2.2.5, pandas 2.2.3, matplotlib 3.10.3, scikit-learn 1.9.1, scipy 1.15.3, joblib 1.6.0, threadpoolctl 3.8.0, ipykernel 6.29.5, jupyter 1.1.1 The notebook sets \code{n_jobs=-1} in several places, so run times depend on the number of cores. Cell 55 reports fit and predict times on the test set (Table~\ref{tab:frozen}).
+
+% =====================================================================
+\section{Results and Interpretation}
+\label{sec:results}
+
+\subsection{MNIST: cross-validated classifiers}
+
+Table~\ref{tab:cv} gives ten-fold accuracy on the training set. The majority-class baseline is printed under the label ``KNN'' (cell 19). This report labels the row by what it computes.
+
+\begin{table}[H]
+\centering
+\caption{MNIST, ten-fold stratified cross-validation on the training set (accuracy, mean $\pm$ standard deviation).}
+\label{tab:cv}
+\begin{tabular}{lr}
+\toprule
+Model & Accuracy \\
+\midrule
+Majority-class baseline (cell 19) & $0.1124 \pm 0.0000$ \\
+Gaussian naive Bayes & $0.5626 \pm 0.0052$ \\
+Multinomial naive Bayes & $0.8236 \pm 0.0034$ \\
+Logistic regression ($C=1$) & $0.9215 \pm 0.0026$ \\
+KNN ($k=5$) & $0.9714 \pm 0.0021$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cell 47 reports five-fold training-set accuracy for logistic regression (0.9192), KNN (0.9693), random forest (0.9664), and gradient boosting (0.9362). Its column names read \code{test\_mean}, but these are training-fold scores.
+
+In cross validated ranking it's visible that KNN and Logistic Regression outperforms Naive Bayes based models, that's the reason these two models finalized againse selection against ensemble models.
+
+\subsection{MNIST: held-out test results}
+
+Table~\ref{tab:test} gives test results for each model and setting. The same model can appear more than once because the settings differ (Table~\ref{tab:settings}).
+
+\begin{table}[H]
+\centering
+\small
+\caption{MNIST test-set results. The notebook prints accuracy for KNN and multinomial NB only to two decimals, in the classification report, so those cells are marked n/p.}
+\label{tab:test}
+\begin{tabularx}{\linewidth}{Y Y r r r}
+\toprule
+Model & Setting (cell) & Accuracy & Macro-F1 & ROC-AUC (OVR) \\
+\midrule
+Random forest & Frozen, 200 trees (55) & 0.9707 & 0.9705 & 0.9992 \\
+Random forest & 100 trees (42) & 0.9704 & 0.9702 & 0.9991 \\
+KNN & $k=3$, distance (25) & n/p & 0.9715 & 0.9930 \\
+KNN & $k=5$, uniform (42, 55) & 0.9688 & 0.9687 & 0.9951 \\
+Logistic regression & $C=1$ (55) & 0.9259 & 0.9248 & 0.9939 \\
+Gradient boosting & 50 estimators (42, 55) & 0.9145 & 0.9135 & 0.9946 \\
+Decision tree & Defaults (42) & 0.8754 & 0.8739 & 0.9300 \\
+Multinomial NB & $\alpha=0.001$ (24) & n/p & 0.8351 & 0.9813 \\
+AdaBoost & Defaults (42) & 0.5756 & 0.5783 & 0.9272 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The notebook prints test metrics during exploration (cells 23--25 and 42), before the frozen evaluation in cell 55. Comparing three metrics; Accuracy, Macro-F1 and ROC AUC, Random Forest and KNN models have a lead in scores overall.
+
+\subsection{MNIST: out-of-fold comparison of random forest and KNN}
+
+On the training set, the out-of-fold macro-F1 is 0.96911 for random forest and 0.97183 for KNN with $k=5$ (cell 53). The observed difference, random forest minus KNN, is $-0.00272$. The 95\% paired bootstrap interval, from 2000 resamples, is $[-0.00402,\,-0.00143]$, and it excludes zero. This is the paired comparison in this report.
+
+\subsection{MNIST: representation variants}
+
+Table~\ref{tab:variants} and Figure~\ref{fig:variants} show test accuracy for each representation. Each model is trained and tested on the same representation (cell 51). The notebook does not print these values, so this draft reads them from the chart labels to three decimals.
+
+\begin{table}[H]
+\centering
+\caption{Test accuracy by representation (values read from the cell 52 chart).}
+\label{tab:variants}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Base & Downsample $14\times 14$ & Brightness & Centre $20\times 20$ \\
+\midrule
+Logistic regression & 0.926 & 0.924 & 0.927 & 0.922 \\
+KNN & 0.969 & 0.974 & 0.970 & 0.970 \\
+Random forest & 0.970 & 0.968 & 0.971 & 0.969 \\
+Gradient boosting & 0.914 & 0.913 & 0.913 & 0.922 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/fig_variants.png}
+\caption{Test accuracy by model and representation (cell 52).}
+\label{fig:variants}
+\end{figure}
+
+Even in severity increased in different masking, downsampling and color alteration mutations in finalized models KNN and RF has a lead over Gradient Boosting and Logistic Regression.
+
+\subsection{California housing: test results}
+
+Table~\ref{tab:housing} gives test results. The regressors use default settings (cells 32--33). The tuned Ridge and lasso settings are not evaluated on the test set.
+
+\begin{table}[H]
+\centering
+\caption{Housing test-set results (cell 33). MAE and RMSE are in US dollars.}
+\label{tab:housing}
+\begin{tabular}{lrrr}
+\toprule
+Model & MAE & RMSE & $R^2$ \\
+\midrule
+Mean baseline (Dummy) & 91,268.01 & 115,277.27 & $-0.0000$ \\
+Linear regression & 49,219.28 & 68,108.29 & 0.6509 \\
+Ridge ($\alpha=1$) & 49,279.26 & 68,178.07 & 0.6502 \\
+Lasso ($\alpha=1$) & 49,219.36 & 68,105.22 & 0.6510 \\
+Random forest (defaults) & 30,826.62 & 48,190.10 & 0.8252 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With the random forest, cross-validation on the training split gives RMSE \$49,779 $\pm$ \$1,476 with default settings, and \$49,572 $\pm$ \$1,487 with the best grid settings (cell 34).
+
+% =====================================================================
+\section{Error Analysis, Robustness, Uncertainty, and Limitations}
+\label{sec:errors}
+
+\subsection{Error analysis}
+
+Figure~\ref{fig:cms} shows the test-set confusion matrices for logistic regression, multinomial naive Bayes, and KNN (cells 23--25). The notebook does not print the counts behind these plots. Figure~\ref{fig:misc} shows test images of the digit 4 that KNN labelled as 9 (cell 27). Across all models, it's observed that models often confused numbers 4 with 9, 3 with 5 and 3 with 8.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[b]{0.32\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/fig_cm_lr.png}\\
+{\small Logistic regression}
+\end{minipage}\hfill
+\begin{minipage}[b]{0.32\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/fig_cm_mnb.png}\\
+{\small Multinomial NB}
+\end{minipage}\hfill
+\begin{minipage}[b]{0.32\linewidth}\centering
+\includegraphics[width=\linewidth]{figures/fig_cm_knn.png}\\
+{\small KNN}
+\end{minipage}
+\caption{Test-set confusion matrices (cells 23--25). Rows are true labels and columns are predictions. The notebook does not print the cell counts.}
+\label{fig:cms}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.45\linewidth]{figures/fig_misclassified.png}
+\caption{Test images of the digit 4 that KNN labelled as 9 (cell 27). The number of such images is not printed.}
+\label{fig:misc}
+\end{figure}
+
+\subsection{Robustness}
+
+The brightness variant adds 0.25 to each pixel and clips the result to $[0,1]$ (cell 49). The transform is applied to training and test images alike. The results in Table~\ref{tab:variants} therefore compare representations. They do not show how the models respond when the input distribution shifts. This is the assumed limit for this mutation observations.
+
+\subsection{Uncertainty}
+
+For MNIST, the ten-fold standard deviations are small (Table~\ref{tab:cv}). The out-of-fold bootstrap interval is the only interval the notebook computes. Each test accuracy is a point estimate from one 10,000-image test set. For an accuracy near 0.97, the binomial standard error is about 0.0017. The gap between the frozen random forest and KNN on the test set (0.9707 and 0.9688) is about one such standard error, and both models were scored on the same images. The housing results come from one split, and no interval is reported for them.
+
+% =====================================================================
+\section{Final Model-Selection Rationale and Test-Set Evaluation}
+\label{sec:selection}
+
+\subsection{Frozen test evaluation}
+
+Table~\ref{tab:frozen} reports the frozen evaluation (cell 55). Fit and predict times are seconds from the notebook's own timing.
+
+\begin{table}[H]
+\centering
+\caption{Frozen test evaluation (cell 55).}
+\label{tab:frozen}
+\begin{tabular}{lrrrrr}
+\toprule
+Model & Accuracy & Macro-F1 & ROC-AUC (OVR) & Fit (s) & Predict (s) \\
+\midrule
+Random forest & 0.9707 & 0.9705 & 0.9992 & 12.23 & 0.16 \\
+KNN ($k=5$) & 0.9688 & 0.9687 & 0.9951 & 0.06 & 5.00 \\
+Logistic regression & 0.9259 & 0.9248 & 0.9939 & 20.58 & 0.04 \\
+Gradient boosting & 0.9145 & 0.9135 & 0.9946 & 42.77 & 0.30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Selection rule}
+
+Cell 54 scores each model on a 1--5 scale. The baseline weighted scores are random forest 3.850, logistic regression 3.725, gradient boosting 3.430, and KNN 3.325. The notebook then runs a sensitivity analysis with four weighting scenarios, including the baseline (Table~\ref{tab:sens}).
+
+\begin{table}[H]
+\centering
+\small
+\caption{Winner and runner-up in each weighting scenario (cell 54).}
+\label{tab:sens}
+\begin{tabularx}{\linewidth}{Y Y r Y r r}
+\toprule
+Scenario & Winner & Score & Runner-up & Score & Margin \\
+\midrule
+Baseline (balanced) & Random forest & 3.850 & Logistic regression & 3.725 & 0.125 \\
+Accuracy and robustness heavy & Random forest & 4.050 & Gradient boosting & 3.910 & 0.140 \\
+Low cost and fast inference & Logistic regression & 3.900 & Random forest & 3.780 & 0.120 \\
+Simplicity and interpretability & Random forest & 3.770 & Logistic regression & 3.750 & 0.020 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Random forest wins three of the four scenarios. Logistic regression wins the low-cost scenario. The margin in the simplicity scenario is 0.020.
+
+The scores in cell 54 are typed in as numbers, and the notebook does not compute them from the measurements reported in Section~\ref{sec:results}.
+
+\subsection{Selected model}
+
+Random Forest with decided grid search parameters offers the best overall scores while KNN closes close after. KNN observed to be advantageous priorly due to practically costless training time trading memory space and prediction time.
+
+% =====================================================================
+\section{LLM Usage Disclosure}
+\label{sec:llm}
+
+During the writing of the \code{takehome_320201109.ipynb} file the LLM models used minimally to troubleshooting, debugging and repetitive tasks such as generation of slightly mutated code blocks.
+
+Writing of the \code{report_320201109.tex} heavily relied on Anthropic Claude Opus 5.5, then manually altered and revised.
+
+% =====================================================================
+\section{References and Reproducibility Appendix}
+\label{sec:appendix}
+
+\subsection{References}
+
+\begin{enumerate}[leftmargin=*,itemsep=3pt]
+\item LeCun, Bottou, Bengio and Haffner (1998), ``Gradient-based learning applied to document recognition.''
+\item Pace and Barry (1997), ``Sparse spatial autoregressions.'' Check the details, and give the exact source of \code{housing.csv}.
+\item Pedregosa et al. (2011), ``Scikit-learn: Machine learning in Python,'' \emph{Journal of Machine Learning Research}.
+\end{enumerate}
+
+\subsection{Configuration}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Settings used in the final run.}
+\label{tab:config}
+\begin{tabularx}{\linewidth}{l Y}
+\toprule
+Setting & Value \\
+\midrule
+Random seed & 42 (\code{RANDOM_SEED}) \\
+MNIST split & 60,000 training and 10,000 test images, as loaded in cell 2 \\
+Housing split & 80/20, stratified on 10 quantile bins of the target (\code{pd.qcut}) \\
+Housing preprocessing & Min--max scaling; one-hot encoding with unknown categories ignored; fitted on the training split only \\
+Model-comparison folds & 10 stratified folds, built by hand (cell 9) \\
+Tuning folds & 5 (\code{GridSearchCV}, cells 20--22 and 35) \\
+Out-of-fold folds & 10 stratified and shuffled (cell 53) \\
+Bootstrap & 2000 paired resamples, 95\% interval, seed 42 (cell 53) \\
+Representations & $14\times 14$ mean pooling; brightness $+0.25$ clipped to $[0,1]$; centre $20\times 20$ crop \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Known issues affecting reproduction}
+
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item Cells 2 and 28 use Windows-style backslash paths (for example, \texttt{.\textbackslash mnist754\_data\textbackslash}). The notebook runs on Windows, but on Linux or macOS these paths will not resolve.
+\end{itemize}
+
+\subsection{Files}
+
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+\item ./takehome\_320201109.ipynb
+\item ./mnist754\_data/t10k-images.idx3-ubyte
+\item ./mnist754\_data/t10k-labels.idx1-ubyte
+\item ./mnist754\_data/train-images.idx3-ubyte
+\item ./mnist754\_data/train-labels.idx1-ubyte
+\item ./housing\_data/housing.csv
+\end{itemize}
+
+\end{document}
